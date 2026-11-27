@@ -20,7 +20,7 @@ Throughput is in tokens per second. The table reports means of two samples. Peak
 | Official b12801 CUDA 13.5 | 256 | 1,019.2 | 62.1 | 758.4 | 58.6 | 19,986 |
 | Official b12801 CUDA 13.5 | 512 | 1,327.3 | 65.7 | 835.1 | 51.9 | 20,718 |
 
-Microbatch 256 is the balanced setting from this sweep. It improves prefill by **54%** at depth 0 and **18%** at 31K over the previous local binary. At 31K it gives up **5%** decode throughput and uses **1,774 MiB less** peak VRAM. Microbatch 512 is better for prompt-heavy workloads, with **30%** faster 31K prefill than the previous local binary and **16%** slower 31K decode.
+Microbatch 256 is the balanced setting from the official release sweep. It improves prefill by **54%** at depth 0 and **18%** at 31K over the previous local binary. At 31K it gives up **5%** decode throughput and uses **1,774 MiB less** peak VRAM. Microbatch 512 is better for prompt-heavy workloads, with **30%** faster 31K prefill than the previous local binary and **16%** slower 31K decode.
 
 The release comparison includes all upstream changes since the older fork and a different compiler. The desktop and CUDA compilation were active during the sweep. For example, the two old depth-0 decode samples ranged from 60.9 to 71.5 t/s. Treat small differences as noise.
 
@@ -43,6 +43,17 @@ On sm_86, the eight-row depth-mix specialization uses 62 registers per thread an
 - The CUDA backend passed all 128 targeted tests for the five fused patterns, including eight- and nine-row depth-mix stacks. All eight indexed-bias Flash Attention tests for q4_0 and q8_0 passed.
 - On two 2,048-token perplexity chunks, the previous local binary scored 3.4212 and b12801 with the five fusions disabled scored 3.4340. Both fused modes scored 3.4254, within 0.13% of the previous local binary. The three unfused greedy samples diverged from the fused samples, consistent with the changed accumulation order in parts of the upstream CUDA port.
 - Both the stock CUDA release and the build with the local specialization correctly identified a red square through the OpenAI-compatible vision endpoint with the projector on CPU.
+
+## Native build through the default launcher
+
+The local launcher now uses the native build from kernel commit `6f129ee7c` with the upstream fusions and microbatch 256 for the 262K q4_0 profile. It loaded the CPU vision projector, passed the same 136 backend tests, and identified the red square. Peak GPU memory was **19,991 MiB**, down **1,769 MiB** from the previous setup.
+
+| Depth | Previous prefill | Native prefill | Previous decode | Native decode | Model time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | 660.2 t/s | 1,175.5 t/s | 66.2 t/s | 71.7 t/s | 8.19 → 5.26 s |
+| 31K | 641.3 t/s | 809.2 t/s | 61.8 t/s | 63.7 t/s | 8.44 → 7.06 s |
+
+At 31K, measured prefill improved **26%** and model time fell **16%**. Decode rose **3%**, close to the margin of variation. The two native 31K samples measured 805.5 and 812.8 t/s prefill. The early baseline ran alongside compilation and the final native run happened after compilation finished. The same-runtime comparison above gives the isolated fusion effect.
 
 ## Reproduce
 
