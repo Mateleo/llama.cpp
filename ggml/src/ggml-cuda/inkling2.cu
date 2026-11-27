@@ -1,5 +1,8 @@
 #include "inkling2.cuh"
 
+#include <cstdlib>
+#include <type_traits>
+
 // the fused kernels keep the operation order of the unfused graph where it is cheap to do so,
 // __fmul_rn/__fadd_rn stop the compiler from contracting a separate MUL and ADD into one FMA
 
@@ -163,13 +166,12 @@ void ggml_cuda_op_short_conv(ggml_backend_cuda_context & ctx, const ggml_cuda_sh
 
 // one block per (query, token): the dot products of the B stack rows and of cur with the query, the softmax over the
 // B + 1 rows and the weighted sum; the norm of cur is a scale of its dot product
-template <int block_size>
+template <int block_size, int MAX>
 static __global__ void depth_mix_f32(
         const float * stack, const float * cur, const float * query, float * dst, const int n, const int B, const int Q,
         const int64_t stack_s1, const int64_t stack_s2, const int64_t cur_s1, const int64_t query_s1,
         const bool norm_cur, const float eps, const float scale) {
     ggml_cuda_pdl_lc();
-    constexpr int MAX = GGML_CUDA_DEPTH_MIX_MAX_ROWS;
     constexpr int NW  = block_size/WARP_SIZE;
 
     const int q    = blockIdx.x;
@@ -284,12 +286,25 @@ void ggml_cuda_op_depth_mix(ggml_backend_cuda_context & ctx, const ggml_tensor *
     const dim3 grid(Q, T, 1);
 
     const ggml_cuda_kernel_launch_params params(grid, dim3(block_size, 1, 1), 0, ctx.stream());
-    ggml_cuda_kernel_launch(depth_mix_f32<block_size>, params,
-            (const float *) stack->data, (const float *) cur->data, (const float *) query->data, (float *) dst->data,
-            (int) n, (int) B, (int) Q,
-            (int64_t) (stack->nb[1]/sizeof(float)), (int64_t) (stack->nb[2]/sizeof(float)),
-            (int64_t) (cur->nb[2]/sizeof(float)), (int64_t) (query->nb[1]/sizeof(float)),
-            norm_cur, eps, scale);
+    const auto launch = [&](auto max_rows) {
+        ggml_cuda_kernel_launch(depth_mix_f32<block_size, decltype(max_rows)::value>, params,
+                (const float *) stack->data, (const float *) cur->data, (const float *) query->data, (float *) dst->data,
+                (int) n, (int) B, (int) Q,
+                (int64_t) (stack->nb[1]/sizeof(float)), (int64_t) (stack->nb[2]/sizeof(float)),
+                (int64_t) (cur->nb[2]/sizeof(float)), (int64_t) (query->nb[1]/sizeof(float)),
+                norm_cur, eps, scale);
+    };
+
+    // A smaller bound reduces the unrolled work for shallow stacks.
+    static const bool use_shallow_kernel = [] {
+        const char * value = std::getenv("GGML_CUDA_INKLING2_DEPTH_MIX_8");
+        return value != nullptr && std::atoi(value) != 0;
+    }();
+    if (B <= 8 && use_shallow_kernel) {
+        launch(std::integral_constant<int, 8>{});
+    } else {
+        launch(std::integral_constant<int, GGML_CUDA_DEPTH_MIX_MAX_ROWS>{});
+    }
 }
 
 // one block per (rank row, token): the sums of squares of cur and msg and their dot products with the two halves of the row

@@ -12074,7 +12074,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     }
     for (int64_t T : { 1, 3 }) {
         for (int64_t Q : { 1, 3, 4 }) {
-            for (int64_t B : { 1, 3, 12 }) {
+            for (int64_t B : { 1, 3, 8, 9, 12 }) {
                 test_cases.emplace_back(new test_depth_mix(2304, B, Q, T));
             }
         }

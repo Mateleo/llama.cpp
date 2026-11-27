@@ -19,6 +19,7 @@
 #include "topk-moe.cuh"
 #include "unary.cuh"
 
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 
@@ -1968,6 +1969,14 @@ static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, g
 }
 
 static int ggml_cuda_try_fuse_inkling2(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
+    static const bool disabled = [] {
+        const char * value = std::getenv("GGML_CUDA_DISABLE_INKLING2_FUSION");
+        return value != nullptr && std::atoi(value) != 0;
+    }();
+    if (disabled) {
+        return 0;
+    }
+
     switch (cgraph->nodes[i]->op) {
         case GGML_OP_CONCAT:
             if (int n = ggml_cuda_try_fuse_short_conv(cuda_ctx, cgraph, i)) {
